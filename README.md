@@ -53,7 +53,7 @@ verifiers
 ### Setup screen
 
 1. Type your prompt in the **Prompt** field (what you want the worker to do)
-2. **Tab** to the verifier fields, enter a name and a verification prompt, press **Enter** to add it
+2. **Tab** to the verifier prompt field, enter a verification prompt, press **Enter** to add it
 3. Repeat to add more verifiers
 4. **Ctrl+S** to start the loop
 

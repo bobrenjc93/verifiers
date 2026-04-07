@@ -11,22 +11,22 @@ fn insert_text(input: &mut String, cursor: &mut usize, text: &str) {
     *cursor += text.len();
 }
 
-fn normalize_pasted_text(text: &str, preserve_newlines: bool) -> String {
-    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-    if preserve_newlines {
-        normalized
-    } else {
-        normalized.split('\n').collect::<Vec<_>>().join(" ")
-    }
+fn normalize_pasted_text(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// A verifier definition: a name and a prompt that tells Claude how to verify.
+/// A verifier definition: a prompt that tells Claude how to verify.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Verifier {
-    pub name: String,
     pub prompt: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
+}
+
+impl Verifier {
+    pub fn label(index: usize) -> String {
+        format!("Verifier {}", index + 1)
+    }
 }
 
 /// Status of each verifier during a run.
@@ -64,7 +64,6 @@ pub enum Screen {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SetupFocus {
     Prompt,
-    VerifierName,
     VerifierPrompt,
     VerifierList,
 }
@@ -76,10 +75,10 @@ pub struct App {
     // Setup state
     pub prompt_input: String,
     pub prompt_cursor: usize,
-    pub verifier_name_input: String,
-    pub verifier_name_cursor: usize,
+    pub prompt_scroll: u16,
     pub verifier_prompt_input: String,
     pub verifier_prompt_cursor: usize,
+    pub verifier_prompt_scroll: u16,
     pub verifiers: Vec<Verifier>,
     pub setup_focus: SetupFocus,
     pub selected_verifier: usize,
@@ -114,10 +113,10 @@ impl App {
             screen: Screen::Setup,
             prompt_input: String::new(),
             prompt_cursor: 0,
-            verifier_name_input: String::new(),
-            verifier_name_cursor: 0,
+            prompt_scroll: 0,
             verifier_prompt_input: String::new(),
             verifier_prompt_cursor: 0,
+            verifier_prompt_scroll: 0,
             verifiers: Vec::new(),
             setup_focus: SetupFocus::Prompt,
             selected_verifier: 0,
@@ -137,19 +136,16 @@ impl App {
     }
 
     pub fn add_verifier(&mut self) {
-        let name = self.verifier_name_input.trim().to_string();
         let prompt = self.verifier_prompt_input.trim().to_string();
-        if !name.is_empty() && !prompt.is_empty() {
+        if !prompt.is_empty() {
             self.verifiers.push(Verifier {
-                name,
                 prompt,
                 enabled: true,
             });
-            self.verifier_name_input.clear();
-            self.verifier_name_cursor = 0;
             self.verifier_prompt_input.clear();
             self.verifier_prompt_cursor = 0;
-            self.setup_focus = SetupFocus::VerifierName;
+            self.verifier_prompt_scroll = 0;
+            self.setup_focus = SetupFocus::VerifierPrompt;
         }
     }
 
@@ -163,13 +159,6 @@ impl App {
                 );
                 self.history_index = None;
             }
-            SetupFocus::VerifierName => {
-                insert_text(
-                    &mut self.verifier_name_input,
-                    &mut self.verifier_name_cursor,
-                    &c.to_string(),
-                );
-            }
             SetupFocus::VerifierPrompt => {
                 insert_text(
                     &mut self.verifier_prompt_input,
@@ -179,30 +168,24 @@ impl App {
             }
             SetupFocus::VerifierList => {}
         }
+        self.scroll_focused_input_to_end();
     }
 
     pub fn insert_prompt_newline(&mut self) {
         insert_text(&mut self.prompt_input, &mut self.prompt_cursor, "\n");
         self.history_index = None;
+        self.scroll_focused_input_to_end();
     }
 
     pub fn paste_into_focused_input(&mut self, text: &str) {
         match self.setup_focus {
             SetupFocus::Prompt => {
-                let text = normalize_pasted_text(text, true);
+                let text = normalize_pasted_text(text);
                 insert_text(&mut self.prompt_input, &mut self.prompt_cursor, &text);
                 self.history_index = None;
             }
-            SetupFocus::VerifierName => {
-                let text = normalize_pasted_text(text, false);
-                insert_text(
-                    &mut self.verifier_name_input,
-                    &mut self.verifier_name_cursor,
-                    &text,
-                );
-            }
             SetupFocus::VerifierPrompt => {
-                let text = normalize_pasted_text(text, true);
+                let text = normalize_pasted_text(text);
                 insert_text(
                     &mut self.verifier_prompt_input,
                     &mut self.verifier_prompt_cursor,
@@ -210,6 +193,33 @@ impl App {
                 );
             }
             SetupFocus::VerifierList => {}
+        }
+        self.scroll_focused_input_to_end();
+    }
+
+    fn focused_setup_scroll_mut(&mut self) -> Option<&mut u16> {
+        match self.setup_focus {
+            SetupFocus::Prompt => Some(&mut self.prompt_scroll),
+            SetupFocus::VerifierPrompt => Some(&mut self.verifier_prompt_scroll),
+            SetupFocus::VerifierList => None,
+        }
+    }
+
+    pub fn scroll_focused_input_up(&mut self) {
+        if let Some(scroll) = self.focused_setup_scroll_mut() {
+            *scroll = scroll.saturating_sub(1);
+        }
+    }
+
+    pub fn scroll_focused_input_down(&mut self) {
+        if let Some(scroll) = self.focused_setup_scroll_mut() {
+            *scroll = scroll.saturating_add(1);
+        }
+    }
+
+    pub fn scroll_focused_input_to_end(&mut self) {
+        if let Some(scroll) = self.focused_setup_scroll_mut() {
+            *scroll = u16::MAX;
         }
     }
 
@@ -239,7 +249,8 @@ impl App {
             .verifiers
             .iter()
             .filter(|v| v.enabled)
-            .map(|v| (v.name.clone(), VerifierStatus::Pending))
+            .enumerate()
+            .map(|(index, _)| (Verifier::label(index), VerifierStatus::Pending))
             .collect();
     }
 
@@ -247,10 +258,10 @@ impl App {
         self.screen = Screen::Setup;
         self.setup_focus = SetupFocus::Prompt;
         self.prompt_cursor = self.prompt_input.len();
-        self.verifier_name_input.clear();
-        self.verifier_name_cursor = 0;
+        self.prompt_scroll = u16::MAX;
         self.verifier_prompt_input.clear();
         self.verifier_prompt_cursor = 0;
+        self.verifier_prompt_scroll = 0;
         self.history_index = None;
         self.history_draft.clear();
         self.verifier_statuses.clear();
@@ -267,10 +278,10 @@ impl App {
         self.screen = Screen::Setup;
         self.prompt_input.clear();
         self.prompt_cursor = 0;
-        self.verifier_name_input.clear();
-        self.verifier_name_cursor = 0;
+        self.prompt_scroll = 0;
         self.verifier_prompt_input.clear();
         self.verifier_prompt_cursor = 0;
+        self.verifier_prompt_scroll = 0;
         self.setup_focus = SetupFocus::Prompt;
         self.history_index = None;
         self.history_draft.clear();
@@ -394,7 +405,7 @@ pub fn add_to_prompt_history(history: &mut Vec<String>, prompt: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{App, SetupFocus};
+    use super::{App, SetupFocus, Verifier};
 
     #[test]
     fn multiline_paste_stays_in_verifier_prompt() {
@@ -408,35 +419,42 @@ mod tests {
             "first line\nsecond line\nthird line"
         );
         assert_eq!(app.verifier_prompt_cursor, app.verifier_prompt_input.len());
-        assert!(app.verifier_name_input.is_empty());
-    }
-
-    #[test]
-    fn multiline_paste_is_flattened_for_verifier_name() {
-        let mut app = App::new();
-        app.setup_focus = SetupFocus::VerifierName;
-
-        app.paste_into_focused_input("alpha\r\nbeta\ngamma");
-
-        assert_eq!(app.verifier_name_input, "alpha beta gamma");
-        assert_eq!(app.verifier_name_cursor, app.verifier_name_input.len());
+        assert_eq!(app.verifier_prompt_scroll, u16::MAX);
     }
 
     #[test]
     fn add_verifier_resets_setup_input_cursors() {
         let mut app = App::new();
-        app.verifier_name_input = "Name".to_string();
-        app.verifier_name_cursor = app.verifier_name_input.len();
         app.verifier_prompt_input = "Prompt".to_string();
         app.verifier_prompt_cursor = app.verifier_prompt_input.len();
+        app.verifier_prompt_scroll = 7;
 
         app.add_verifier();
 
         assert_eq!(app.verifiers.len(), 1);
-        assert!(app.verifier_name_input.is_empty());
         assert!(app.verifier_prompt_input.is_empty());
-        assert_eq!(app.verifier_name_cursor, 0);
         assert_eq!(app.verifier_prompt_cursor, 0);
-        assert_eq!(app.setup_focus, SetupFocus::VerifierName);
+        assert_eq!(app.verifier_prompt_scroll, 0);
+        assert_eq!(app.setup_focus, SetupFocus::VerifierPrompt);
+    }
+
+    #[test]
+    fn setup_text_scroll_moves_and_saturates() {
+        let mut app = App::new();
+        app.setup_focus = SetupFocus::Prompt;
+
+        app.scroll_focused_input_down();
+        app.scroll_focused_input_down();
+        app.scroll_focused_input_up();
+        app.scroll_focused_input_up();
+        app.scroll_focused_input_up();
+
+        assert_eq!(app.prompt_scroll, 0);
+    }
+
+    #[test]
+    fn verifier_labels_are_generated_from_position() {
+        assert_eq!(Verifier::label(0), "Verifier 1");
+        assert_eq!(Verifier::label(2), "Verifier 3");
     }
 }

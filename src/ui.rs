@@ -49,8 +49,7 @@ fn word_wrap_widths(line: &str, max_width: u16) -> Vec<u16> {
         }
 
         let line_full = line_width >= max_width;
-        let pending_overflow =
-            sym_w > 0 && line_width + whitespace_width + word_width >= max_width;
+        let pending_overflow = sym_w > 0 && line_width + whitespace_width + word_width >= max_width;
 
         if line_full || pending_overflow {
             let mut remaining = max_width.saturating_sub(line_width);
@@ -131,6 +130,15 @@ fn wrapped_row_count(text: &str, max_width: u16) -> u16 {
         .sum()
 }
 
+fn clamp_wrapped_scroll(scroll: u16, text: &str, max_width: u16, viewport_height: u16) -> u16 {
+    if max_width == 0 || viewport_height == 0 {
+        return 0;
+    }
+
+    let total_rows = wrapped_row_count(text, max_width);
+    scroll.min(total_rows.saturating_sub(viewport_height))
+}
+
 pub fn draw(frame: &mut Frame, app: &App) {
     match app.screen {
         Screen::Setup => draw_setup(frame, app),
@@ -143,7 +151,6 @@ fn draw_setup(frame: &mut Frame, app: &App) {
 
     // Calculate dynamic heights for verifier input fields based on word wrapping
     let inner_width = area.width.saturating_sub(2); // subtract borders
-    let name_rows = wrapped_row_count(&app.verifier_name_input, inner_width);
     let vprompt_rows = wrapped_row_count(&app.verifier_prompt_input, inner_width);
 
     // Build help spans early so we can calculate dynamic height
@@ -182,6 +189,11 @@ fn draw_setup(frame: &mut Frame, app: &App) {
             Style::default().fg(Color::Cyan),
         ));
         help_spans.push(Span::raw(" | "));
+        help_spans.push(Span::styled(
+            " Up/Down: Scroll ",
+            Style::default().fg(Color::Cyan),
+        ));
+        help_spans.push(Span::raw(" | "));
     }
     help_spans.push(start_hint);
     if !app.prompt_history.is_empty() && app.setup_focus == SetupFocus::Prompt {
@@ -192,7 +204,10 @@ fn draw_setup(frame: &mut Frame, app: &App) {
         ));
     }
     help_spans.push(Span::raw(" | "));
-    help_spans.push(Span::styled(" Ctrl+C/q: Quit ", Style::default().fg(Color::Red)));
+    help_spans.push(Span::styled(
+        " Ctrl+C/q: Quit ",
+        Style::default().fg(Color::Red),
+    ));
 
     // Calculate help bar height: text rows + 1 for top border
     let help_text_width: usize = help_spans.iter().map(|s| s.content.width()).sum();
@@ -205,18 +220,39 @@ fn draw_setup(frame: &mut Frame, app: &App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3),                // Title
-            Constraint::Min(6),                  // Prompt input
-            Constraint::Length(name_rows + 2),    // Verifier name input (dynamic)
-            Constraint::Length(vprompt_rows + 2), // Verifier prompt input (dynamic)
-            Constraint::Min(4),                  // Verifier list
+            Constraint::Length(3),                 // Title
+            Constraint::Min(6),                    // Prompt input
+            Constraint::Length(vprompt_rows + 2),  // Verifier prompt input (dynamic)
+            Constraint::Min(4),                    // Verifier list
             Constraint::Length(help_bar_rows + 1), // Help bar (dynamic + top border)
         ])
         .split(area);
 
+    let prompt_width = chunks[1].width.saturating_sub(2);
+    let prompt_height = chunks[1].height.saturating_sub(2);
+    let prompt_scroll = clamp_wrapped_scroll(
+        app.prompt_scroll,
+        &app.prompt_input,
+        prompt_width,
+        prompt_height,
+    );
+
+    let vprompt_width = chunks[2].width.saturating_sub(2);
+    let vprompt_height = chunks[2].height.saturating_sub(2);
+    let vprompt_scroll = clamp_wrapped_scroll(
+        app.verifier_prompt_scroll,
+        &app.verifier_prompt_input,
+        vprompt_width,
+        vprompt_height,
+    );
+
     // Title
     let title = Paragraph::new("Verifiers TUI")
-        .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
+        .style(
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        )
         .block(Block::default().borders(Borders::BOTTOM));
     frame.render_widget(title, chunks[0]);
 
@@ -232,23 +268,9 @@ fn draw_setup(frame: &mut Frame, app: &App) {
         .border_style(prompt_style);
     let prompt_text = Paragraph::new(app.prompt_input.as_str())
         .block(prompt_block)
-        .wrap(Wrap { trim: false });
+        .wrap(Wrap { trim: false })
+        .scroll((prompt_scroll, 0));
     frame.render_widget(prompt_text, chunks[1]);
-
-    // Verifier name input
-    let name_style = if app.setup_focus == SetupFocus::VerifierName {
-        Style::default().fg(Color::Yellow)
-    } else {
-        Style::default().fg(Color::White)
-    };
-    let name_block = Block::default()
-        .title(" Verifier Name ")
-        .borders(Borders::ALL)
-        .border_style(name_style);
-    let name_text = Paragraph::new(app.verifier_name_input.as_str())
-        .block(name_block)
-        .wrap(Wrap { trim: false });
-    frame.render_widget(name_text, chunks[2]);
 
     // Verifier prompt input
     let vprompt_style = if app.setup_focus == SetupFocus::VerifierPrompt {
@@ -262,8 +284,9 @@ fn draw_setup(frame: &mut Frame, app: &App) {
         .border_style(vprompt_style);
     let vprompt_text = Paragraph::new(app.verifier_prompt_input.as_str())
         .block(vprompt_block)
-        .wrap(Wrap { trim: false });
-    frame.render_widget(vprompt_text, chunks[3]);
+        .wrap(Wrap { trim: false })
+        .scroll((vprompt_scroll, 0));
+    frame.render_widget(vprompt_text, chunks[2]);
 
     // Verifier list
     let list_focused = app.setup_focus == SetupFocus::VerifierList;
@@ -279,7 +302,7 @@ fn draw_setup(frame: &mut Frame, app: &App) {
         .enumerate()
         .map(|(i, v)| {
             let checkbox = if v.enabled { "[x]" } else { "[ ]" };
-            let text = format!("  {} {}. {} — {}", checkbox, i + 1, v.name, v.prompt);
+            let text = format!("  {} {}. {}", checkbox, i + 1, v.prompt);
             if list_focused && i == app.selected_verifier {
                 ListItem::new(text).style(
                     Style::default()
@@ -296,48 +319,51 @@ fn draw_setup(frame: &mut Frame, app: &App) {
         .collect();
     let verifier_list = List::new(verifier_items).block(
         Block::default()
-            .title(format!(" Verifiers ({}/{} enabled) ", enabled_count, app.verifiers.len()))
+            .title(format!(
+                " Verifiers ({}/{} enabled) ",
+                enabled_count,
+                app.verifiers.len()
+            ))
             .borders(Borders::ALL)
             .border_style(list_border_style),
     );
-    frame.render_widget(verifier_list, chunks[4]);
+    frame.render_widget(verifier_list, chunks[3]);
 
     // Render help bar
     let help = Line::from(help_spans);
     let help_bar = Paragraph::new(help)
         .block(Block::default().borders(Borders::TOP))
         .wrap(Wrap { trim: false });
-    frame.render_widget(help_bar, chunks[5]);
+    frame.render_widget(help_bar, chunks[4]);
 
     // Show cursor in the focused input, using word-wrap-aware positioning
     match app.setup_focus {
         SetupFocus::Prompt => {
-            let iw = chunks[1].width.saturating_sub(2);
-            if iw > 0 {
+            if prompt_width > 0 && prompt_height > 0 {
                 let cursor = app.prompt_cursor.min(app.prompt_input.len());
-                let (x_off, y_off) = cursor_pos_wrapped(&app.prompt_input[..cursor], iw);
+                let (x_off, y_off) = cursor_pos_wrapped(&app.prompt_input[..cursor], prompt_width);
                 let x = chunks[1].x + 1 + x_off;
-                let y = chunks[1].y + 1 + y_off;
-                frame.set_cursor_position((x, y));
-            }
-        }
-        SetupFocus::VerifierName => {
-            let iw = chunks[2].width.saturating_sub(2);
-            if iw > 0 {
-                let cursor = app.verifier_name_cursor.min(app.verifier_name_input.len());
-                let (x_off, y_off) = cursor_pos_wrapped(&app.verifier_name_input[..cursor], iw);
-                let x = chunks[2].x + 1 + x_off;
-                let y = chunks[2].y + 1 + y_off;
+                let y = chunks[1].y
+                    + 1
+                    + y_off
+                        .saturating_sub(prompt_scroll)
+                        .min(prompt_height.saturating_sub(1));
                 frame.set_cursor_position((x, y));
             }
         }
         SetupFocus::VerifierPrompt => {
-            let iw = chunks[3].width.saturating_sub(2);
-            if iw > 0 {
-                let cursor = app.verifier_prompt_cursor.min(app.verifier_prompt_input.len());
-                let (x_off, y_off) = cursor_pos_wrapped(&app.verifier_prompt_input[..cursor], iw);
-                let x = chunks[3].x + 1 + x_off;
-                let y = chunks[3].y + 1 + y_off;
+            if vprompt_width > 0 && vprompt_height > 0 {
+                let cursor = app
+                    .verifier_prompt_cursor
+                    .min(app.verifier_prompt_input.len());
+                let (x_off, y_off) =
+                    cursor_pos_wrapped(&app.verifier_prompt_input[..cursor], vprompt_width);
+                let x = chunks[2].x + 1 + x_off;
+                let y = chunks[2].y
+                    + 1
+                    + y_off
+                        .saturating_sub(vprompt_scroll)
+                        .min(vprompt_height.saturating_sub(1));
                 frame.set_cursor_position((x, y));
             }
         }
@@ -356,10 +382,7 @@ fn draw_running(frame: &mut Frame, app: &App) {
         Span::raw(" | "),
         Span::styled(" Tab: Switch focus ", Style::default().fg(Color::Cyan)),
         Span::raw(" | "),
-        Span::styled(
-            " Up/Down: Scroll ",
-            Style::default().fg(Color::Cyan),
-        ),
+        Span::styled(" Up/Down: Scroll ", Style::default().fg(Color::Cyan)),
     ];
     if app.screen == Screen::Done {
         help_spans.push(Span::raw(" | "));
@@ -384,11 +407,11 @@ fn draw_running(frame: &mut Frame, app: &App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3),                   // Title + status
+            Constraint::Length(3),                                      // Title + status
             Constraint::Length(app.verifier_statuses.len() as u16 + 2), // Verifier checklist
-            Constraint::Percentage(40),              // Logs
-            Constraint::Percentage(40),              // File contents
-            Constraint::Length(help_bar_rows),        // Help bar (dynamic)
+            Constraint::Percentage(40),                                 // Logs
+            Constraint::Percentage(40),                                 // File contents
+            Constraint::Length(help_bar_rows),                          // Help bar (dynamic)
         ])
         .split(area);
 
@@ -404,7 +427,9 @@ fn draw_running(frame: &mut Frame, app: &App) {
     let title = Paragraph::new(Line::from(vec![
         Span::styled(
             "Verifiers",
-            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
         ),
         Span::raw("  "),
         Span::styled(
@@ -433,27 +458,15 @@ fn draw_running(frame: &mut Frame, app: &App) {
                 VerifierStatus::Failed => "FAILED",
             };
             ListItem::new(Line::from(vec![
-                Span::styled(
-                    format!(" {} ", icon),
-                    Style::default().fg(color),
-                ),
-                Span::styled(
-                    name.clone(),
-                    Style::default().fg(Color::White),
-                ),
+                Span::styled(format!(" {} ", icon), Style::default().fg(color)),
+                Span::styled(name.clone(), Style::default().fg(Color::White)),
                 Span::raw("  "),
-                Span::styled(
-                    status_label,
-                    Style::default().fg(color),
-                ),
+                Span::styled(status_label, Style::default().fg(color)),
             ]))
         })
         .collect();
-    let verifier_list = List::new(verifier_items).block(
-        Block::default()
-            .title(" Verifiers ")
-            .borders(Borders::ALL),
-    );
+    let verifier_list = List::new(verifier_items)
+        .block(Block::default().title(" Verifiers ").borders(Borders::ALL));
     frame.render_widget(verifier_list, chunks[1]);
 
     // Logs

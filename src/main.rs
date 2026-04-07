@@ -5,7 +5,7 @@ mod ui;
 
 use app::{
     add_to_prompt_history, load_prompt_history, load_verifiers, save_prompt_history,
-    save_verifiers, App, Screen, ScrollFocus, SetupFocus,
+    save_verifiers, App, Screen, ScrollFocus, SetupFocus, Verifier,
 };
 use crossterm::{
     event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyModifiers},
@@ -80,8 +80,7 @@ async fn run_app(
                                 // Tab to cycle focus
                                 (KeyCode::Tab, _) => {
                                     app.setup_focus = match app.setup_focus {
-                                        SetupFocus::Prompt => SetupFocus::VerifierName,
-                                        SetupFocus::VerifierName => SetupFocus::VerifierPrompt,
+                                        SetupFocus::Prompt => SetupFocus::VerifierPrompt,
                                         SetupFocus::VerifierPrompt => {
                                             if !app.verifiers.is_empty() {
                                                 SetupFocus::VerifierList
@@ -101,8 +100,7 @@ async fn run_app(
                                                 SetupFocus::VerifierPrompt
                                             }
                                         }
-                                        SetupFocus::VerifierName => SetupFocus::Prompt,
-                                        SetupFocus::VerifierPrompt => SetupFocus::VerifierName,
+                                        SetupFocus::VerifierPrompt => SetupFocus::Prompt,
                                         SetupFocus::VerifierList => SetupFocus::VerifierPrompt,
                                     };
                                 }
@@ -126,7 +124,8 @@ async fn run_app(
                                             .verifiers
                                             .iter()
                                             .filter(|v| v.enabled)
-                                            .map(|v| v.name.clone())
+                                            .enumerate()
+                                            .map(|(index, _)| Verifier::label(index))
                                             .collect();
                                         let fm = FileManager::create(
                                             &verifier_names,
@@ -164,6 +163,14 @@ async fn run_app(
                                             .min(app.verifiers.len() - 1);
                                     }
                                 }
+                                (KeyCode::Up, _) if app.setup_focus != SetupFocus::VerifierList => {
+                                    app.scroll_focused_input_up();
+                                }
+                                (KeyCode::Down, _)
+                                    if app.setup_focus != SetupFocus::VerifierList =>
+                                {
+                                    app.scroll_focused_input_down();
+                                }
                                 (KeyCode::Char(' '), _)
                                     if app.setup_focus == SetupFocus::VerifierList =>
                                 {
@@ -194,6 +201,7 @@ async fn run_app(
                                     app.history_index = Some(new_index);
                                     app.prompt_input = app.prompt_history[new_index].clone();
                                     app.prompt_cursor = app.prompt_input.len();
+                                    app.prompt_scroll = u16::MAX;
                                 }
                                 // Ctrl+N: next prompt in history
                                 (KeyCode::Char('n'), KeyModifiers::CONTROL)
@@ -210,6 +218,7 @@ async fn run_app(
                                         app.prompt_input = app.history_draft.clone();
                                     }
                                     app.prompt_cursor = app.prompt_input.len();
+                                    app.prompt_scroll = u16::MAX;
                                 }
                                 // Left/Right arrows for cursor movement in text fields
                                 (KeyCode::Left, _)
@@ -219,10 +228,6 @@ async fn run_app(
                                         SetupFocus::Prompt => {
                                             (&app.prompt_input, &mut app.prompt_cursor)
                                         }
-                                        SetupFocus::VerifierName => (
-                                            &app.verifier_name_input,
-                                            &mut app.verifier_name_cursor,
-                                        ),
                                         SetupFocus::VerifierPrompt => (
                                             &app.verifier_prompt_input,
                                             &mut app.verifier_prompt_cursor,
@@ -244,10 +249,6 @@ async fn run_app(
                                         SetupFocus::Prompt => {
                                             (&app.prompt_input, &mut app.prompt_cursor)
                                         }
-                                        SetupFocus::VerifierName => (
-                                            &app.verifier_name_input,
-                                            &mut app.verifier_name_cursor,
-                                        ),
                                         SetupFocus::VerifierPrompt => (
                                             &app.verifier_prompt_input,
                                             &mut app.verifier_prompt_cursor,
@@ -275,18 +276,6 @@ async fn run_app(
                                             app.prompt_cursor = prev;
                                         }
                                         app.history_index = None;
-                                    }
-                                    SetupFocus::VerifierName => {
-                                        if app.verifier_name_cursor > 0 {
-                                            let prev = app.verifier_name_input
-                                                [..app.verifier_name_cursor]
-                                                .char_indices()
-                                                .last()
-                                                .map(|(i, _)| i)
-                                                .unwrap_or(0);
-                                            app.verifier_name_input.remove(prev);
-                                            app.verifier_name_cursor = prev;
-                                        }
                                     }
                                     SetupFocus::VerifierPrompt => {
                                         if app.verifier_prompt_cursor > 0 {
