@@ -6,12 +6,9 @@ You describe the task once, add one or more verifier prompts, and let the app ke
 
 ## What It Does
 
-- Runs a worker agent followed by a sequence of verifier agents
-- Persists your verifier list between sessions
-- Stores prompt history so you can reuse earlier tasks
-- Shows live logs and the shared working file while Claude runs
-- Lets you enable or disable individual verifiers before starting
-- Supports edit-and-rerun or new-run flows after a successful pass
+- Runs a worker followed by verifier agents and keeps iterating until every enabled verifier passes
+- Persists verifier definitions and prompt history so repeated runs are faster to set up
+- Shows live logs and the shared file while Claude runs, then lets you edit-and-rerun or start fresh after success
 
 ## How The Loop Works
 
