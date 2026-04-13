@@ -1,10 +1,39 @@
 # verifiers
 
-A TUI application that orchestrates an AI worker/verifier loop using Claude CLI. Define a prompt and a set of verifiers — a worker agent does the work, then verifier agents check it. If any verifier fails, the worker retries until all verifiers pass.
+`verifiers` is a terminal UI that runs a worker/verifier loop on top of Claude CLI.
 
-## Prerequisites
+You describe the task once, add one or more verifier prompts, and let the app keep iterating until every verifier passes. The worker does the work, each verifier inspects the result independently, and failed checks send the worker back for another attempt.
 
-- [Claude CLI](https://docs.anthropic.com/en/docs/claude-cli) must be installed and authenticated
+## What It Does
+
+- Runs a worker followed by verifier agents and keeps iterating until every enabled verifier passes
+- Persists verifier definitions and prompt history so repeated runs are faster to set up
+- Shows live logs and the shared file while Claude runs, then lets you edit-and-rerun or start fresh after success
+
+## How The Loop Works
+
+When you start a run, `verifiers` creates a temporary shared file that contains:
+
+1. One checkbox line per enabled verifier
+2. Your original prompt
+3. Any content the worker appends while doing the task
+4. Any pass/fail notes appended by verifier agents
+
+The runtime flow is:
+
+1. The worker reads the shared file and performs the task.
+2. Each verifier reads the same file and checks the worker output against its own prompt.
+3. Passing verifiers mark their checkbox complete.
+4. If any verifier fails, all checkboxes are reset and the worker starts another iteration.
+5. The loop stops when all enabled verifiers pass.
+
+The current implementation retries for up to 10 iterations.
+
+## Requirements
+
+- [Claude CLI](https://docs.anthropic.com/en/docs/claude-cli) installed and authenticated
+- A terminal that can run a full-screen TUI
+- Rust toolchain if you want to build from source
 
 ## Installation
 
@@ -12,65 +41,128 @@ A TUI application that orchestrates an AI worker/verifier loop using Claude CLI.
 
 Download the latest release for your platform from the [Releases page](../../releases).
 
-**macOS (Apple Silicon):**
+**macOS (Apple Silicon)**
+
 ```bash
-curl -L https://github.com/TheBuilderJR/verifiers/releases/latest/download/verifiers-darwin-arm64.tar.gz | tar xz
+curl -L https://github.com/bobrenjc93/verifiers/releases/latest/download/verifiers-darwin-arm64.tar.gz | tar xz
 sudo mv verifiers /usr/local/bin/
 ```
 
-**macOS (Intel):**
+**macOS (Intel)**
+
 ```bash
-curl -L https://github.com/TheBuilderJR/verifiers/releases/latest/download/verifiers-darwin-amd64.tar.gz | tar xz
+curl -L https://github.com/bobrenjc93/verifiers/releases/latest/download/verifiers-darwin-amd64.tar.gz | tar xz
 sudo mv verifiers /usr/local/bin/
 ```
 
-**Linux (x86_64):**
+**Linux (x86_64)**
+
 ```bash
-curl -L https://github.com/TheBuilderJR/verifiers/releases/latest/download/verifiers-linux-amd64.tar.gz | tar xz
+curl -L https://github.com/bobrenjc93/verifiers/releases/latest/download/verifiers-linux-amd64.tar.gz | tar xz
 sudo mv verifiers /usr/local/bin/
 ```
 
-**Linux (ARM64):**
+**Linux (ARM64)**
+
 ```bash
-curl -L https://github.com/TheBuilderJR/verifiers/releases/latest/download/verifiers-linux-arm64.tar.gz | tar xz
+curl -L https://github.com/bobrenjc93/verifiers/releases/latest/download/verifiers-linux-arm64.tar.gz | tar xz
 sudo mv verifiers /usr/local/bin/
 ```
 
-### From source
+### From Source
 
 ```bash
-git clone https://github.com/TheBuilderJR/verifiers.git
+git clone https://github.com/bobrenjc93/verifiers.git
 cd verifiers
 cargo install --path .
 ```
 
-## Usage
+## Quick Start
+
+Run the app:
 
 ```bash
 verifiers
 ```
 
-### Setup screen
+Then:
 
-1. Type your prompt in the **Prompt** field (what you want the worker to do)
-2. **Tab** to the verifier prompt field, enter a verification prompt, press **Enter** to add it
-3. Repeat to add more verifiers
-4. **Ctrl+S** to start the loop
+1. Enter the main task prompt.
+2. Tab to the verifier prompt field.
+3. Enter a verifier instruction and press `Enter` to add it.
+4. Repeat for as many verifiers as you want.
+5. Press `Ctrl+S` to begin.
 
-### Running screen
+## Example Setup
 
-- Watch verifier statuses, logs, and file contents update in real time
-- **Tab** / **Shift+Tab** to switch focus between the log and file panels
-- **Up/Down** to scroll
-- **q** to quit
+**Worker prompt**
 
-### Keybindings
+```text
+Implement the requested change in this repository and keep the diff minimal.
+```
 
-| Key | Setup screen | Running screen |
-|---|---|---|
-| Tab / Shift+Tab | Cycle input fields | Switch log/file focus |
-| Enter | Add verifier (when on verifier prompt field) / Newline (when on prompt field) | — |
-| Ctrl+S | Start | — |
-| Ctrl+D | Remove last verifier | — |
-| Up/Down | — | Scroll |
-| q / Ctrl+C | Quit | Quit |
+**Verifier prompts**
+
+- Confirm the implementation satisfies the request and does not leave obvious gaps.
+- Confirm the change does not introduce unnecessary edits or unrelated refactors.
+- Confirm tests or validation steps that should have been run are called out clearly.
+
+The best verifier prompts are specific and independent. If every verifier is checking the same thing, the loop is weaker than it looks.
+
+## Screens And Controls
+
+### Setup Screen
+
+Use this screen to define the worker prompt and manage verifiers.
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Move between prompt, verifier input, and verifier list |
+| `Enter` | Add a verifier when focused on the verifier input |
+| `Enter` | Insert a newline when focused on the main prompt |
+| `Up` / `Down` | Scroll the focused text input |
+| `Ctrl+P` / `Ctrl+N` | Browse saved prompt history while focused on the main prompt |
+| `Space` | Enable or disable the selected verifier in the verifier list |
+| `Ctrl+D` | Remove the selected verifier in the verifier list |
+| `Ctrl+S` | Start the run |
+| `Ctrl+C` / `Ctrl+Q` | Quit |
+
+### Running Screen
+
+This screen shows the current iteration, verifier states, log output, and the shared file contents.
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Switch focus between log and file panes |
+| `Up` / `Down` | Scroll the focused pane |
+| `q` | Quit |
+
+### Done Screen
+
+After all verifiers pass, you can either reuse the prompt or start fresh.
+
+| Key | Action |
+| --- | --- |
+| `Ctrl+E` | Return to setup with the existing prompt preserved |
+| `Ctrl+N` | Start a brand-new run with an empty prompt |
+| `q` | Quit |
+
+## Local Files
+
+`verifiers` stores state in two places:
+
+- Temporary shared run files under `/tmp`, named like `/tmp/<uuid>.txt`
+- Persistent config files under your platform config directory in `verifiers/`
+
+Typical persisted files:
+
+- `verifiers.json`: saved verifier definitions, including enabled/disabled state
+- `prompt_history.json`: up to 50 recent prompts
+
+On Linux, these usually live under `~/.config/verifiers/`. Other platforms use the standard config directory reported by the OS.
+
+## Notes
+
+- Only enabled verifiers participate in a run.
+- The worker and verifiers operate through Claude CLI, so your Claude authentication and local environment matter.
+- The app shows the exact shared file it is using, which makes it easier to understand why a verifier passed or failed.
